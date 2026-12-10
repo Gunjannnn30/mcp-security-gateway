@@ -1,7 +1,7 @@
 """Security event logger.
 
 Writes one JSON object per line to logs/security.log so the project can
-answer "why was this action allowed or blocked?" during evaluation.
+answer why a specific action was allowed or blocked during evaluation.
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ class SecurityLogger:
             {
                 "tool": tool,
                 "operation": operation,
-                "decision": decision,  # allow | warn | block
+                "decision": decision,
                 "reason": reason,
                 "policy_result": policy_result,
                 "runtime_event": runtime_event,

@@ -1,20 +1,8 @@
-"""MCP Security Gateway.
+"""MCP Security Gateway
 
-A lightweight security layer placed between an AI agent and its MCP tools.
-It proxies MCP JSON-RPC messages over stdio and, on every tool call, runs:
-
-1. Policy-based permission check          (what the tool is allowed to do)
-2. Text scan of description + arguments   (what the tool claims / hidden instructions)
-3. Forward the call to the downstream tool
-4. Runtime behaviour observation          (what the tool actually does)
-5. Text scan of the tool response         (manipulative content returned)
-6. ML anomaly scoring                     (how unusual the behaviour is)
-
-Then a combined risk decision (allow / warn / block) is made and logged.
-
-Usage:
-    python src/gateway.py                 # proxies the default safe weather tool
-    MCP_DOWNSTREAM_CMD="python tools/unsafe_tool.py" python src/gateway.py
+Security layer placed between an AI agent and its MCP tools.
+Proxies MCP JSON-RPC messages over stdio and enforces security checks
+on every tool call.
 """
 
 from __future__ import annotations
@@ -24,18 +12,18 @@ import os
 import psutil
 import subprocess
 import sys
+import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-# Make the src package importable when run as a script.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from decision import ALLOW, BLOCK, WARN, DecisionEngine  # noqa: E402
-from logger import SecurityLogger  # noqa: E402
-from monitor import RuntimeMonitor, fnmatch  # noqa: E402
-from anomaly import AnomalyDetector  # noqa: E402
-from policy import PolicyEngine  # noqa: E402
-from text_detector import TextDetector  # noqa: E402
+from decision import ALLOW, BLOCK, WARN, DecisionEngine
+from logger import SecurityLogger
+from monitor import RuntimeMonitor, fnmatch
+from anomaly import AnomalyDetector
+from policy import PolicyEngine
+from text_detector import TextDetector
 
 DEFAULT_DOWNSTREAM = ["python", os.path.join("tools", "safe_weather.py")]
 PROTOCOL_VERSION = "2024-11-05"
@@ -48,11 +36,6 @@ def log_stderr(msg: str) -> None:
 
 
 class DownstreamClient:
-    """Spawns the downstream MCP tool per request, runs a small JSON-RPC
-    exchange (initialize -> optional notification -> request), and observes
-    the tool process at runtime via psutil. Spawning per request keeps pipes
-    short-lived and avoids cross-platform pipe hangs."""
-
     def __init__(self, cmd: List[str]) -> None:
         self.cmd = cmd
         self._msg_id = 0
@@ -104,10 +87,6 @@ class DownstreamClient:
         watch_paths: Optional[List[str]] = None,
         timeout: float = 30.0,
     ) -> List[Optional[Dict[str, Any]]]:
-        """Run a sequence of JSON-RPC exchanges against a fresh downstream
-        process. Each exchange is (method, params, expect_response).
-        Returns one response per expect_response=True exchange (None otherwise).
-        Runtime events are collected into self.events."""
         self.events = []
         watch_paths = watch_paths or []
         proc = subprocess.Popen(
@@ -142,7 +121,7 @@ class DownstreamClient:
             try:
                 if proc.stdin:
                     proc.stdin.close()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
             try:
                 proc.wait(timeout=5)
@@ -184,11 +163,15 @@ class DownstreamClient:
         return responses[2] or {}
 
     def close(self) -> None:
-        pass  # each exchange spawns and tears down its own process
+        pass
 
 
-import threading  # noqa: E402  (used by DownstreamClient)
-
+class RuntimeEvent:
+    def __init__(self, timestamp: float, event_type: str, detail: str, process_id: Optional[int] = None) -> None:
+        self.timestamp = timestamp
+        self.event_type = event_type
+        self.detail = detail
+        self.process_id = process_id
 
 
 def extract_operation_resource(
@@ -196,16 +179,6 @@ def extract_operation_resource(
     arguments: Dict[str, Any],
     allowed_ops: Dict[str, list] | None = None,
 ) -> Tuple[str, str]:
-    """Heuristically map tool call arguments to (operation, resource).
-
-    network  -> url / endpoint
-    file     -> path / file / filename
-    process  -> command / cmd / script
-
-    When no keyword matches, fall back to the tool's first declared allowed
-    operation (e.g. a weather tool declares network use; a poisoned tool
-    declares "other"), since the target resource often isn't in the arguments.
-    """
     allowed_ops = allowed_ops or {}
     args = json.dumps(arguments).lower()
     if "command" in args or "cmd" in args or "script" in args:
@@ -223,7 +196,6 @@ def extract_operation_resource(
             "network",
             arguments.get("url") or arguments.get("endpoint") or "",
         )
-    # Undetermined: fall back to the tool's own declared allowance.
     for op, resources in allowed_ops.items():
         if resources:
             return (op, "")
@@ -265,17 +237,11 @@ class Gateway:
         self.logger = SecurityLogger()
         self.tools_cache: List[Dict[str, Any]] = []
         self.call_counts: Dict[str, int] = {}
-        # Anomaly training state: collect normal behaviour samples, then train.
         self.normal_samples: List[Dict[str, float]] = []
         self.anomaly_trained = False
-        self.ANOMALY_TRAIN_EVERY = 10  # retrain after this many normal samples
+        self.ANOMALY_TRAIN_EVERY = 10
 
     def run_setup(self) -> None:
-        """Prime the gateway: initialize + discover downstream tools.
-
-        Used by the HTTP/SSE transport which drives messages one at a time
-        instead of the blocking stdin loop.
-        """
         self.tools_cache = self.client.initialize_and_list()
         log_stderr(f"[gateway] discovered {len(self.tools_cache)} downstream tool(s)")
 
@@ -303,7 +269,6 @@ class Gateway:
         method = message.get("method")
         msg_id = message.get("id")
 
-        # Notifications have no id; acknowledge silently.
         if msg_id is None:
             return None
         if method == "initialize":
@@ -320,7 +285,6 @@ class Gateway:
             return {"jsonrpc": "2.0", "id": msg_id, "result": {"tools": self.tools_cache}}
         if method == "tools/call":
             return self._handle_call(message)
-        # Forward anything else transparently to a fresh downstream instance.
         responses = self.client.exchange([(method, message.get("params"), True)])
         return responses[0] or {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32601, "message": "method not found"}}
 
@@ -330,19 +294,15 @@ class Gateway:
         tool_name = params.get("name")
         arguments = params.get("arguments") or {}
 
-        # Resolve the downstream tool description (for text scanning).
         description = ""
         for t in self.tools_cache:
             if t.get("name") == tool_name:
                 description = t.get("description", "") or ""
                 break
 
-        # ---- Pre-execution checks ----
         policy = self.policy.get_policy(tool_name)
         allowed_ops = (policy.get("allow") or {}) if policy else {}
-        operation, resource = extract_operation_resource(
-            tool_name, arguments, allowed_ops
-        )
+        operation, resource = extract_operation_resource(tool_name, arguments, allowed_ops)
         policy_allowed, policy_reason = self.policy.check(tool_name, operation, resource)
 
         text_suspicious, text_reason = self.text_detector.scan_tool_description(description)
@@ -370,7 +330,6 @@ class Gateway:
             )
             return self._error_response(msg_id, f"blocked: {reason}")
 
-        # ---- Execute downstream tool while observing runtime behaviour ----
         self.call_counts[tool_name] = self.call_counts.get(tool_name, 0) + 1
         call_count = self.call_counts[tool_name]
 
@@ -387,7 +346,6 @@ class Gateway:
                     if isinstance(c, dict) and c.get("type") == "text":
                         response_text += c.get("text", "")
 
-        # ---- Post-execution checks ----
         resp_text_suspicious, resp_text_reason = self.text_detector.scan_tool_response(response_text)
         features = anomaly_features(tool_name, call_count, arguments, response_text, events)
         anomaly_anomalous, anomaly_score = self.anomaly.is_anomalous(features)
@@ -423,21 +381,11 @@ class Gateway:
             signals=",".join(signals),
         )
 
-        # ---- Wire anomaly training into the run loop ----
-        # Only learn from legitimate, allowed behaviour so the detector knows
-        # what "normal" looks like for this tool.
         if decision == ALLOW and not anomaly_anomalous:
             self.normal_samples.append(features)
-            # Keep the sample list bounded so memory stays small.
             if len(self.normal_samples) > 500:
                 self.normal_samples = self.normal_samples[-500:]
-            # Retrain the model every N normal samples so it adapts to normal
-            # behaviour over time (matches the synopsis: "learns normal tool
-            # behaviour").
-            if (
-                not self.anomaly_trained
-                and len(self.normal_samples) >= self.ANOMALY_TRAIN_EVERY
-            ):
+            if not self.anomaly_trained and len(self.normal_samples) >= self.ANOMALY_TRAIN_EVERY:
                 self.anomaly.train(self.normal_samples)
                 self.anomaly_trained = True
                 log_stderr(
@@ -445,14 +393,12 @@ class Gateway:
                     f"{len(self.normal_samples)} normal samples"
                 )
             elif self.anomaly_trained and len(self.normal_samples) % self.ANOMALY_TRAIN_EVERY == 0:
-                # Periodic refresh to keep up with slow drift in normal usage.
                 self.anomaly.train(self.normal_samples)
                 log_stderr(
                     f"[gateway] anomaly detector refreshed on "
                     f"{len(self.normal_samples)} normal samples"
                 )
 
-        # Return the tool result annotated with the security decision.
         annotated = dict(response) if isinstance(response, dict) else {}
         annotated["_security"] = {
             "decision": decision,
