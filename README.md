@@ -1,5 +1,7 @@
 # MCP Security Gateway: A Self-Protecting Layer for AI Agent Tool Calls
 
+[![M8ven Score](https://m8ven.ai/badge/mcp/gunjannnn30/mcp-security-gateway)](https://m8ven.ai/mcp/gunjannnn30/mcp-security-gateway?s=readme)
+
 ## Project Information
 
 | Item | Details |
