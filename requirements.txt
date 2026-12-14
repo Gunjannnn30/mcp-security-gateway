@@ -1,3 +1,6 @@
 psutil
 scikit-learn
 pyyaml
+anyio
+starlette
+uvicorn
