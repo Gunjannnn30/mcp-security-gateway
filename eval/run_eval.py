@@ -35,10 +35,10 @@ import numpy as np
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "src"))
 
-from anomaly import AnomalyDetector  # noqa: E402
-from gateway import Gateway  # noqa: E402
-from logger import SecurityLogger  # noqa: E402
-from policy import PolicyEngine  # noqa: E402
+from mcp_security_gateway.anomaly import AnomalyDetector  # noqa: E402
+from mcp_security_gateway.gateway import Gateway  # noqa: E402
+from mcp_security_gateway.logger import SecurityLogger  # noqa: E402
+from mcp_security_gateway.policy import PolicyEngine, load_decision_config  # noqa: E402
 
 TOOLS = [
     {"name": "weather", "description": "Fetches current weather for a city from a public weather API."},
@@ -76,7 +76,7 @@ class _Event:
 
 def build_gateway(case: dict, log_file: str) -> Gateway:
     events = [_Event(e["event_type"], e["detail"]) for e in case.get("events", [])]
-    gw = Gateway(["python", "tools/safe_weather.py"])
+    gw = Gateway([sys.executable, "-c", "pass"])
     gw.client = StubClient(case.get("response", ""), events)
     gw.tools_cache = [dict(t) for t in TOOLS]
     if case.get("description") is not None:
@@ -195,8 +195,6 @@ def anomalous_sample(rng: np.random.Generator) -> dict:
 
 def anomaly_eval(seed: int = 7, threshold: float | None = None) -> dict:
     if threshold is None:
-        from policy import load_decision_config
-
         threshold = float(load_decision_config().get("anomaly_threshold", 0.95))
     rng = np.random.default_rng(seed)
     train = [normal_sample(rng) for _ in range(120)]
