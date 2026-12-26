@@ -60,6 +60,9 @@ tools:
     deny: {}
 
 # Decision thresholds
+# anomaly_threshold is an anomaly score in 0-1 where 1 is the most unusual
+# (see AnomalyDetector.score). 0.95 means "more unusual than 95% of the
+# training samples", which caps the false-positive rate at about 5%.
 decision:
-  anomaly_threshold: 0.3
+  anomaly_threshold: 0.95
   text_malicious_action: "block"
