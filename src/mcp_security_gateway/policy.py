@@ -30,11 +30,32 @@ class PolicyEngine:
     def get_policy(self, tool_name: str) -> Optional[Dict[str, Any]]:
         return self.policies.get(tool_name)
 
+    @staticmethod
+    def _normalise(value: str) -> str:
+        """One form for comparison: forward slashes, no leading ./ or /."""
+        value = value.replace("\\", "/")
+        while value.startswith("./"):
+            value = value[2:]
+        return value.lstrip("/")
+
     def _matches(self, resource: str, patterns: list[str]) -> bool:
+        """Does the resource match any rule?
+
+        A rule is matched against the whole path. A rule that ends in a slash
+        is a folder rule: ``data/`` covers ``data/weather_log.txt`` and
+        everything else under that folder, but not ``database/x`` or
+        ``data2/x``, which are different folders.
+        """
         if not patterns:
             return False
-        for pat in patterns:
-            if fnmatch.fnmatch(resource, pat):
+        target = self._normalise(resource)
+        for pattern in patterns:
+            rule = self._normalise(pattern)
+            if fnmatch.fnmatch(target, rule):
+                return True
+            if rule.endswith("/") and (
+                target == rule.rstrip("/") or target.startswith(rule)
+            ):
                 return True
         return False
 
