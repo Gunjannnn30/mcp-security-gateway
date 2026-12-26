@@ -17,6 +17,21 @@ import yaml
 from .paths import default_policies_file
 
 
+def load_decision_config(policies_file: Optional[str] = None) -> dict:
+    """Read the ``decision:`` block from the policy file.
+
+    Keeping the thresholds next to the tool policies means the gateway and the
+    YAML cannot disagree about them.
+    """
+    path = str(policies_file) if policies_file else str(default_policies_file())
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = yaml.safe_load(fh) or {}
+        return data.get("decision", {}) or {}
+    except (OSError, yaml.YAMLError):
+        return {}
+
+
 class PolicyEngine:
     def __init__(self, policies_file: Optional[str] = None) -> None:
         self.policies_file = str(policies_file) if policies_file else str(default_policies_file())
@@ -32,11 +47,28 @@ class PolicyEngine:
 
     @staticmethod
     def _normalise(value: str) -> str:
-        """One form for comparison: forward slashes, no leading ./ or /."""
-        value = value.replace("\\", "/")
-        while value.startswith("./"):
-            value = value[2:]
-        return value.lstrip("/")
+        """One form for comparison.
+
+        Separators become forward slashes, "." segments are dropped and ".."
+        pops the previous segment. A ".." that would pop past the start of a
+        relative path is kept, so ``../data/x`` stays outside ``data/``.
+        Absolute paths keep their leading slash.
+        """
+        value = (value or "").replace("\\", "/")
+        absolute = value.startswith("/")
+        parts: list[str] = []
+        for part in value.split("/"):
+            if part in ("", "."):
+                continue
+            if part == "..":
+                if parts and parts[-1] != "..":
+                    parts.pop()
+                elif not absolute:
+                    parts.append("..")
+                continue
+            parts.append(part)
+        joined = "/".join(parts)
+        return "/" + joined if absolute else joined
 
     def _matches(self, resource: str, patterns: list[str]) -> bool:
         """Does the resource match any rule?
@@ -50,12 +82,13 @@ class PolicyEngine:
             return False
         target = self._normalise(resource)
         for pattern in patterns:
+            folder_rule = str(pattern).strip().endswith("/")
             rule = self._normalise(pattern)
+            if not rule:
+                continue
             if fnmatch.fnmatch(target, rule):
                 return True
-            if rule.endswith("/") and (
-                target == rule.rstrip("/") or target.startswith(rule)
-            ):
+            if folder_rule and (target == rule or target.startswith(rule + "/")):
                 return True
         return False
 

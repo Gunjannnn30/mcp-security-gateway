@@ -7,6 +7,7 @@ reason to block.
 
 from __future__ import annotations
 
+import bisect
 import os
 from statistics import mean, stdev
 from typing import Any, Optional
@@ -39,6 +40,7 @@ class AnomalyDetector:
         self.trained = False
         self._means: List[float] = []
         self._stds: List[float] = []
+        self._calibration: List[float] = []
         self._use_sklearn = _SKLEARN
         self._load()
 
@@ -47,8 +49,13 @@ class AnomalyDetector:
             try:
                 import joblib
 
-                self.model = joblib.load(self.model_file)
-                self.trained = True
+                payload = joblib.load(self.model_file)
+                if isinstance(payload, dict):
+                    self.model = payload.get("model")
+                    self._calibration = list(payload.get("calibration") or [])
+                else:  # older model files stored the estimator on its own
+                    self.model = payload
+                self.trained = self.model is not None
             except Exception:
                 self.model = None
                 self.trained = False
@@ -61,7 +68,10 @@ class AnomalyDetector:
             import joblib
 
             if self.model is not None:
-                joblib.dump(self.model, self.model_file)
+                joblib.dump(
+                    {"model": self.model, "calibration": self._calibration},
+                    self.model_file,
+                )
         except Exception:
             pass
 
@@ -76,11 +86,25 @@ class AnomalyDetector:
         if self._use_sklearn:
             from sklearn.ensemble import IsolationForest
 
-            self.model = IsolationForest(
-                n_estimators=100, contamination=0.1, random_state=42
-            )
+            params = dict(n_estimators=100, contamination=0.1, random_state=42)
+            self.model = IsolationForest(**params)
             self.model.fit(X)
             self.trained = True
+            # Calibrate on normal samples the scoring model did not see, so the
+            # reference distribution matches new traffic instead of the
+            # training points the forest has already memorised.
+            n = len(X)
+            if n >= 20:
+                rng = np.random.default_rng(42)
+                order = rng.permutation(n)
+                calibration: List[float] = []
+                for fold in np.array_split(order, 5):
+                    rest = np.setdiff1d(order, fold)
+                    cal_model = IsolationForest(**params).fit(X[rest])
+                    calibration.extend(float(v) for v in cal_model.decision_function(X[fold]))
+            else:
+                calibration = [float(v) for v in self.model.decision_function(X)]
+            self._calibration = sorted(calibration)
             self.save()
         else:
             self._means = [float(X[:, i].mean()) for i in range(X.shape[1])]
@@ -90,27 +114,42 @@ class AnomalyDetector:
             ]
             self.trained = True
 
-    def _sklearn_score(self, sample: dict) -> float:
-        X = np.array([self.features_from_dict(sample)], dtype=float)
-        raw = float(self.model.decision_function(X)[0])
-        return float(1.0 / (1.0 + np.exp(-raw)))
+        if not self._calibration:
+            # Without calibration the raw score is unbounded and a fixed
+            # threshold has no stable meaning, so use the training set itself.
+            self._calibration = sorted(self._raw_score(s) for s in normal_samples)
 
-    def _stat_score(self, sample: dict) -> float:
+    def _raw_score(self, sample: dict) -> float:
+        """Raw model output. Higher means more normal, on an unbounded scale."""
+        if self._use_sklearn and self.model is not None:
+            X = np.array([self.features_from_dict(sample)], dtype=float)
+            return float(self.model.decision_function(X)[0])
+
         vals = self.features_from_dict(sample)
         total_z = 0.0
         for i, v in enumerate(vals):
             z = abs(v - self._means[i]) / self._stds[i]
             total_z += z
         avg_z = total_z / len(vals) if vals else 0.0
-        return float(np.exp(-avg_z / 2.0))
+        return -avg_z
 
     def score(self, sample: dict) -> float:
+        """Anomaly score in 0-1, where 1 is the most unusual.
+
+        The raw output is turned into a percentile against the calibration set,
+        so the number means the same thing across models and data sets: 0.95 is
+        "more unusual than 95% of normal traffic".
+        """
         if not self.trained:
             return 0.5
-        if self._use_sklearn and self.model is not None:
-            return self._sklearn_score(sample)
-        return self._stat_score(sample)
+        if not self._calibration:
+            return float(1.0 / (1.0 + np.exp(self._raw_score(sample))))
+        raw = self._raw_score(sample)
+        below = bisect.bisect_left(self._calibration, raw)
+        equal = bisect.bisect_right(self._calibration, raw) - below
+        normalcy = (below + 0.5 * equal) / len(self._calibration)
+        return 1.0 - normalcy
 
-    def is_anomalous(self, sample: dict, threshold: float = 0.3) -> tuple[bool, float]:
+    def is_anomalous(self, sample: dict, threshold: float = 0.95) -> tuple[bool, float]:
         score = self.score(sample)
-        return score < threshold, score
+        return score >= threshold, score

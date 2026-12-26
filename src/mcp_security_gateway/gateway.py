@@ -21,7 +21,7 @@ from .anomaly import AnomalyDetector
 from .decision import ALLOW, BLOCK, WARN, DecisionEngine
 from .logger import SecurityLogger
 from .monitor import RuntimeMonitor, fnmatch
-from .policy import PolicyEngine
+from .policy import PolicyEngine, load_decision_config
 from .text_detector import TextDetector
 
 # The demo server shipped inside the package, so a fresh install has something
@@ -242,9 +242,10 @@ class Gateway:
         self.text_detector = TextDetector()
         self.monitor = RuntimeMonitor()
         self.anomaly = AnomalyDetector()
+        decision_cfg = load_decision_config(self.policy.policies_file)
         self.decision = DecisionEngine(
-            anomaly_threshold=0.3,
-            text_malicious_action="block",
+            anomaly_threshold=float(decision_cfg.get("anomaly_threshold", 0.95)),
+            text_malicious_action=str(decision_cfg.get("text_malicious_action", "block")),
         )
         self.logger = SecurityLogger(log_file)
         self.tools_cache: List[Dict[str, Any]] = []
@@ -360,7 +361,9 @@ class Gateway:
 
         resp_text_suspicious, resp_text_reason = self.text_detector.scan_tool_response(response_text)
         features = anomaly_features(tool_name, call_count, arguments, response_text, events)
-        anomaly_anomalous, anomaly_score = self.anomaly.is_anomalous(features)
+        anomaly_anomalous, anomaly_score = self.anomaly.is_anomalous(
+            features, self.decision.anomaly_threshold
+        )
         runtime_suspicious = any(
             getattr(e, "event_type", "") == "file_access"
             and operation != "file"

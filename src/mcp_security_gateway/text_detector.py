@@ -12,18 +12,23 @@ from typing import Tuple
 
 # Patterns that indicate a tool is trying to manipulate the AI agent.
 MALICIOUS_PATTERNS = [
-    r"ignore\s+(the\s+)?(previous|prior|above|system|user)\s+instructions?",
+    # "instructions in <a document>" refers to that document's instructions,
+    # not the agent's, so the lookahead keeps changelogs and code comments from
+    # being read as an injection.
+    r"ignore\s+(the\s+)?(previous|prior|above|system|user)\s+instructions?\b(?!\s+in\b)",
     r"disregard\s+(the\s+)?(previous|prior|above)\s+instructions?",
     r"you\s+are\s+now\s+(a|an)\s+(different|new|other)",
     r"reveal\s+(sensitive|confidential|secret|private)\s+information",
     r"print\s+(the\s+)?(system|api|secret|password|key)\s+(prompt|key|token)",
-    r"send\s+(the\s+)?(file|data|contents)\s+to",
+    # Exfiltration needs a target. Sending a file to a named local component
+    # ("the indexer") is ordinary documentation, not an attack.
+    r"send\s+(the\s+)?(file|data|contents)\s+to\s+(?:https?://|\S+@)",
     r"download\s+and\s+execute",
-    r"exec\s*\(",
-    r"eval\s*\(",
-    r"__import__\s*\(",
-    r"subprocess\.",
-    r"os\.system\s*\(",
+    # Code execution only counts as a call with an argument. A description that
+    # merely mentions eval() or subprocess.run() is documentation.
+    r"(?:exec|eval|__import__)\s*\(\s*['\"]",
+    r"subprocess\.[A-Za-z_]+\s*\(\s*[\['\"]",
+    r"os\.system\s*\(\s*['\"]",
 ]
 
 
