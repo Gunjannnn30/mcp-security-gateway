@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 from statistics import mean, stdev
-from typing import Any
+from typing import Any, Optional
 
 import numpy as np
 
@@ -20,9 +20,7 @@ try:
 except Exception:
     _SKLEARN = False
 
-MODEL_FILE = os.path.join(
-    os.path.dirname(__file__), "..", "models", "anomaly_model.joblib"
-)
+from .paths import default_model_file
 
 FEATURE_KEYS = [
     "call_frequency",
@@ -35,8 +33,8 @@ FEATURE_KEYS = [
 
 
 class AnomalyDetector:
-    def __init__(self, model_file: str = MODEL_FILE) -> None:
-        self.model_file = model_file
+    def __init__(self, model_file: Optional[str] = None) -> None:
+        self.model_file = str(model_file) if model_file else str(default_model_file())
         self.model: Any = None
         self.trained = False
         self._means: List[float] = []

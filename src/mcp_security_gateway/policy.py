@@ -1,7 +1,8 @@
 """Policy-based permission checking.
 
-Loads per-tool policies from config/policies.yaml and answers:
-"Is this tool allowed to perform this operation on this resource?"
+Loads per-tool policies from a YAML file (by default the one shipped inside the
+package) and answers: "Is this tool allowed to perform this operation on this
+resource?"
 """
 
 from __future__ import annotations
@@ -13,13 +14,12 @@ from urllib.parse import urlparse
 
 import yaml
 
-CONFIG_DIR = os.path.join(os.path.dirname(__file__), "..", "config")
-POLICIES_FILE = os.path.join(CONFIG_DIR, "policies.yaml")
+from .paths import default_policies_file
 
 
 class PolicyEngine:
-    def __init__(self, policies_file: str = POLICIES_FILE) -> None:
-        self.policies_file = policies_file
+    def __init__(self, policies_file: Optional[str] = None) -> None:
+        self.policies_file = str(policies_file) if policies_file else str(default_policies_file())
         self.policies: Dict[str, Dict[str, Any]] = self._load()
 
     def _load(self) -> Dict[str, Dict[str, Any]]:

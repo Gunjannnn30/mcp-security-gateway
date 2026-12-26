@@ -1,7 +1,8 @@
 """Security event logger.
 
-Writes one JSON object per line to logs/security.log so the project can
-answer why a specific action was allowed or blocked during evaluation.
+Writes one JSON object per line to an audit log (logs/security.log in the
+current directory by default) so the project can answer why a specific action
+was allowed or blocked.
 """
 
 from __future__ import annotations
@@ -9,16 +10,17 @@ from __future__ import annotations
 import json
 import os
 from datetime import datetime, timezone
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
-LOG_DIR = os.path.join(os.path.dirname(__file__), "..", "logs")
-LOG_FILE = os.path.join(LOG_DIR, "security.log")
+from .paths import default_log_file
 
 
 class SecurityLogger:
-    def __init__(self, log_file: str = LOG_FILE) -> None:
-        self.log_file = log_file
-        os.makedirs(os.path.dirname(self.log_file), exist_ok=True)
+    def __init__(self, log_file: Optional[str] = None) -> None:
+        self.log_file = str(log_file) if log_file else str(default_log_file())
+        parent = os.path.dirname(self.log_file)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
 
     def log(self, event: Dict[str, Any]) -> None:
         entry = {

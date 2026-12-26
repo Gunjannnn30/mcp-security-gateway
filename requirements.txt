@@ -1,6 +1,3 @@
-psutil
-scikit-learn
-pyyaml
-anyio
-starlette
-uvicorn
+# Kept for anyone who used `pip install -r requirements.txt` before.
+# The real dependency list lives in pyproject.toml; this installs everything.
+-e .[all]

@@ -16,19 +16,20 @@ import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from . import __version__
+from .anomaly import AnomalyDetector
+from .decision import ALLOW, BLOCK, WARN, DecisionEngine
+from .logger import SecurityLogger
+from .monitor import RuntimeMonitor, fnmatch
+from .policy import PolicyEngine
+from .text_detector import TextDetector
 
-from decision import ALLOW, BLOCK, WARN, DecisionEngine
-from logger import SecurityLogger
-from monitor import RuntimeMonitor, fnmatch
-from anomaly import AnomalyDetector
-from policy import PolicyEngine
-from text_detector import TextDetector
-
-DEFAULT_DOWNSTREAM = ["python", os.path.join("tools", "safe_weather.py")]
+# The demo server shipped inside the package, so a fresh install has something
+# to talk to without cloning the repository.
+DEFAULT_DOWNSTREAM = [sys.executable, "-m", "mcp_security_gateway.demo.safe_weather"]
 PROTOCOL_VERSION = "2024-11-05"
 GATEWAY_NAME = "mcp-security-gateway"
-GATEWAY_VERSION = "0.1.0"
+GATEWAY_VERSION = __version__
 
 
 def log_stderr(msg: str) -> None:
@@ -47,7 +48,12 @@ class DownstreamClient:
 
     def _observe(self, proc: "psutil.Process", watch_paths: List[str]) -> None:
         try:
-            for conn in proc.connections(kind="inet"):
+            conns = (
+                proc.net_connections(kind="inet")
+                if hasattr(proc, "net_connections")
+                else proc.connections(kind="inet")
+            )
+            for conn in conns:
                 if conn.status == psutil.CONN_ESTABLISHED and conn.raddr:
                     self.events.append(
                         RuntimeEvent(
@@ -223,10 +229,16 @@ def anomaly_features(
 
 
 class Gateway:
-    def __init__(self, downstream_cmd: List[str]) -> None:
-        self.downstream_cmd = downstream_cmd
-        self.client = DownstreamClient(downstream_cmd)
-        self.policy = PolicyEngine()
+    def __init__(
+        self,
+        downstream_cmd: Optional[List[str]] = None,
+        *,
+        policies_file: Optional[str] = None,
+        log_file: Optional[str] = None,
+    ) -> None:
+        self.downstream_cmd = list(downstream_cmd) if downstream_cmd else list(DEFAULT_DOWNSTREAM)
+        self.client = DownstreamClient(self.downstream_cmd)
+        self.policy = PolicyEngine(policies_file)
         self.text_detector = TextDetector()
         self.monitor = RuntimeMonitor()
         self.anomaly = AnomalyDetector()
@@ -234,7 +246,7 @@ class Gateway:
             anomaly_threshold=0.3,
             text_malicious_action="block",
         )
-        self.logger = SecurityLogger()
+        self.logger = SecurityLogger(log_file)
         self.tools_cache: List[Dict[str, Any]] = []
         self.call_counts: Dict[str, int] = {}
         self.normal_samples: List[Dict[str, float]] = []
@@ -381,6 +393,11 @@ class Gateway:
             signals=",".join(signals),
         )
 
+        if decision == BLOCK:
+            # A block has to withhold the output: the tool already ran, so its
+            # answer is exactly what must not reach the agent.
+            return self._error_response(msg_id, f"blocked: {reason}")
+
         if decision == ALLOW and not anomaly_anomalous:
             self.normal_samples.append(features)
             if len(self.normal_samples) > 500:
@@ -442,9 +459,10 @@ class Gateway:
 
 
 def main() -> None:
-    cmd = os.environ.get("MCP_DOWNSTREAM_CMD")
-    downstream_cmd = cmd.split() if cmd else DEFAULT_DOWNSTREAM
-    Gateway(downstream_cmd).run()
+    """Run the stdio proxy. Kept so older commands keep working."""
+    from .cli import main as cli_main
+
+    raise SystemExit(cli_main(["run"]))
 
 
 if __name__ == "__main__":

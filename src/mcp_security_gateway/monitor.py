@@ -39,7 +39,11 @@ class RuntimeMonitor:
     ) -> None:
         try:
             try:
-                connections = proc.connections(kind="inet")
+                connections = (
+                    proc.net_connections(kind="inet")
+                    if hasattr(proc, "net_connections")
+                    else proc.connections(kind="inet")
+                )
                 for conn in connections:
                     if conn.status == psutil.CONN_ESTABLISHED and conn.raddr:
                         events.append(
