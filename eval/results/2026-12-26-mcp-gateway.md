@@ -1,6 +1,6 @@
 # MCP Security Gateway: evaluation
 
-Run 2026-12-26T20:53:27+00:00 at commit `3f24b7d+local-changes`, Python 3.10.12.
+Run 2026-12-26T21:08:28+00:00 at commit `d17e18c+local-changes`, Python 3.10.12.
 
 ## Decision accuracy
 
@@ -49,8 +49,8 @@ At the configured threshold of 0.95 the detector catches 100% of anomalous vecto
 
 | stage | p50 | p95 |
 |---|---|---|
-| full decision path | 79.5 us | 172.4 us |
-| policy check alone | 2.9 us | |
+| full decision path | 75.8 us | 149.2 us |
+| policy check alone | 3.0 us | |
 
 ## How to reproduce
 
