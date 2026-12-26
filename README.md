@@ -82,7 +82,7 @@ One line per decision in `logs/security.log`:
 
 ## Configuration
 
-Policies are plain YAML: for each tool, the operations it may use and the resources it may touch. `config/policies.yaml` is the editable copy; the same file ships inside the package as the default. Deny rules win over allow rules, and a tool with no policy is blocked.
+Policies are plain YAML: for each tool, the operations it may use and the resources it may touch. `config/policies.yaml` is the editable copy; the same file ships inside the package as the default. Deny rules win over allow rules, and a tool with no policy is blocked. A rule ending in a slash is a folder rule: `data/` covers every file under that folder, while `database/` and `data2/` stay separate folders and stay blocked.
 
 ```yaml
 tools:
@@ -105,7 +105,6 @@ tools:
 ## Honest limits
 
 - **It only sees traffic that goes through it.** A tool the agent calls directly, or a second server the gateway did not start, is invisible to it.
-- **A folder allow rule does not cover the files inside it.** `allow: file: ["data/"]` does not match `data/weather_log.txt`, so the bundled `safe_file_reader` is blocked even for files it should be allowed to read. This is unchanged from the original prototype and pinned by an `xfail` test in `tests/test_policy.py`; the fix belongs in the glob handling in `mcp_security_gateway/policy.py`.
 - **The text detector is a regex list, not a model.** It catches the phrasings listed in `text_detector.py` and misses anything reworded.
 - **Runtime monitoring is process-level, not kernel-level.** eBPF is future work; `psutil` sampling can miss very short-lived events.
 - **The anomaly score needs about ten clean calls before it means anything**, and it only ever warns. It is one signal, never the only reason to block.
@@ -334,7 +333,7 @@ Manual testing was performed with safe tools (weather, calculator, file reader) 
 | Unsafe network connection | Block | Block |
 | Safe file read from data/ | Allow | Allow |
 
-All tests pass in CI on Python 3.10, 3.11, 3.12 and 3.13. One test is marked `xfail` on purpose: it pins the known folder-rule limit described above, so a fix gets noticed rather than assumed.
+All tests pass in CI on Python 3.10, 3.11, 3.12 and 3.13.
 
 ---
 
@@ -416,8 +415,8 @@ Because it learns from behaviour, and behaviour is noisy. Blocking on it alone w
 **Does it need scikit-learn?**
 No. With scikit-learn installed it uses an Isolation Forest; without it, a mean and standard deviation score. Install the extra with `pip install "mcp-security-gateway[ml] @ git+https://github.com/Gunjannnn30/mcp-security-gateway"`.
 
-**Why was my safe file read blocked?**
-Most likely the folder-rule limit: `allow: file: ["data/"]` does not match `data/weather_log.txt` because the rule is matched against the full path. Write `data/*` in the policy instead.
+**Why was my file read blocked?**
+Either the path is outside the folders that tool may use, or the tool has no policy at all. A rule ending in a slash (`data/`) covers every file under that folder, but `database/` and `data2/` are different folders and stay blocked. The `reason` field in `logs/security.log` names the rule that decided it.
 
 **Does it work on Windows?**
 Yes. `psutil` is cross-platform and the runtime events are read from the tool process the same way. eBPF-level monitoring is Linux-only future work and is not part of this prototype.
