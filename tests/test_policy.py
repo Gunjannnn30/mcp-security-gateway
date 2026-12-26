@@ -49,15 +49,52 @@ def test_missing_policy_file_is_a_clear_error(tmp_path):
         PolicyEngine(str(tmp_path / "nope.yaml"))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Known limit: a folder allow rule like 'data/' does not match the files "
-        "inside it, so safe_file_reader is blocked on data/weather_log.txt. "
-        "Documented in the README instead of silently changed."
-    ),
-)
 def test_folder_allow_rule_covers_files_inside_it():
     engine = PolicyEngine()
     allowed, _ = engine.check("safe_file_reader", "file", "data/weather_log.txt")
     assert allowed is True
+
+
+def test_folder_allow_rule_also_covers_nested_folders():
+    engine = PolicyEngine()
+    allowed, _ = engine.check("safe_file_reader", "file", "data/2026/january/report.txt")
+    assert allowed is True
+
+
+def test_folder_allow_rule_accepts_windows_separators():
+    engine = PolicyEngine()
+    allowed, _ = engine.check("safe_file_reader", "file", "data\\weather_log.txt")
+    assert allowed is True
+
+
+def test_folder_allow_rule_does_not_leak_to_sibling_folders():
+    engine = PolicyEngine()
+    for path in (
+        "database/weather_log.txt",
+        "data2/weather_log.txt",
+        "data_backup/weather_log.txt",
+        "../data/weather_log.txt",
+        "/etc/data/weather_log.txt",
+    ):
+        allowed, reason = engine.check("safe_file_reader", "file", path)
+        assert allowed is False, f"{path} should stay blocked"
+        assert "not allowed" in reason
+
+
+def test_folder_deny_rule_blocks_files_inside_it(tmp_path):
+    path = write_policy(
+        tmp_path,
+        """
+tools:
+  demo:
+    allow:
+      file: ["*"]
+    deny:
+      file: ["secrets/"]
+""",
+    )
+    engine = PolicyEngine(str(path))
+    assert engine.check("demo", "file", "data/weather_log.txt")[0] is True
+    denied, reason = engine.check("demo", "file", "secrets/keys.txt")
+    assert denied is False
+    assert "denied by policy" in reason
