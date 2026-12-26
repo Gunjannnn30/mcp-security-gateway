@@ -98,3 +98,37 @@ tools:
     denied, reason = engine.check("demo", "file", "secrets/keys.txt")
     assert denied is False
     assert "denied by policy" in reason
+
+
+# A ".." segment is collapsed before matching, so a traversal cannot borrow the
+# folder rule, and a path that collapses back inside the folder is allowed.
+
+
+def test_traversal_out_of_the_folder_is_blocked():
+    engine = PolicyEngine()
+    allowed, _ = engine.check("safe_file_reader", "file", "data/../etc/shadow")
+    assert allowed is False
+
+
+def test_traversal_that_collapses_back_inside_is_allowed():
+    engine = PolicyEngine()
+    allowed, _ = engine.check("safe_file_reader", "file", "data/../data/weather_log.txt")
+    assert allowed is True
+
+
+def test_leading_parent_segment_stays_outside_the_folder():
+    engine = PolicyEngine()
+    allowed, _ = engine.check("safe_file_reader", "file", "../data/weather_log.txt")
+    assert allowed is False
+
+
+def test_nested_parent_segment_that_collapses_inside_is_allowed():
+    engine = PolicyEngine()
+    allowed, _ = engine.check("safe_file_reader", "file", "data/reports/../weather_log.txt")
+    assert allowed is True
+
+
+def test_absolute_paths_stay_outside_the_folder():
+    engine = PolicyEngine()
+    allowed, _ = engine.check("safe_file_reader", "file", "/data/weather_log.txt")
+    assert allowed is False
