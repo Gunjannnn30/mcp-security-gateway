@@ -22,7 +22,7 @@ mcp-security-gateway demo
 | Plus the HTTP + SSE transport | `pip install "mcp-security-gateway[http] @ git+https://github.com/Gunjannnn30/mcp-security-gateway"` |
 | Everything, including the test tools | `pip install "mcp-security-gateway[all] @ git+https://github.com/Gunjannnn30/mcp-security-gateway"` |
 
-Python 3.9 or newer. The gateway also works without scikit-learn: the anomaly detector falls back to a mean-and-standard-deviation score.
+Python 3.10 or newer (3.9 is no longer testable on GitHub's current runner image, so it is not supported). The gateway also works without scikit-learn: the anomaly detector falls back to a mean-and-standard-deviation score.
 
 ## What it protects against
 
@@ -281,7 +281,7 @@ mcp-security-gateway/
 ├── examples/
 │   └── minimal_client.py
 └── .github/
-    └── workflows/ci.yml        # tests on Python 3.9-3.12, builds and installs the wheel
+    └── workflows/ci.yml        # tests on Python 3.10-3.13, builds and installs the wheel
 ```
 
 ### File Descriptions
@@ -334,7 +334,7 @@ Manual testing was performed with safe tools (weather, calculator, file reader) 
 | Unsafe network connection | Block | Block |
 | Safe file read from data/ | Allow | Allow |
 
-All tests pass in CI on Python 3.9, 3.10, 3.11 and 3.12. One test is marked `xfail` on purpose: it pins the known folder-rule limit described above, so a fix gets noticed rather than assumed.
+All tests pass in CI on Python 3.10, 3.11, 3.12 and 3.13. One test is marked `xfail` on purpose: it pins the known folder-rule limit described above, so a fix gets noticed rather than assumed.
 
 ---
 
@@ -438,7 +438,7 @@ Yes: `mcp-security-gateway run --policies my-policies.yaml`, or set `MCP_GATEWAY
 - **Prompt-injection and tool-poisoning detection**: regex matching over tool descriptions, arguments and responses
 - **Runtime process monitoring**: `psutil` for file, network and process events
 - **Machine learning**: Isolation Forest anomaly detection with a statistical fallback
-- **Testing and CI**: `pytest`, an end-to-end test against a live subprocess, GitHub Actions matrix on four Python versions
+- **Testing and CI**: `pytest`, an end-to-end test against a live subprocess, GitHub Actions matrix on four Python versions (3.10-3.13)
 - **Web transport**: Starlette and uvicorn for HTTP + SSE
 
 ---
